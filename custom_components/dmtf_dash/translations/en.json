@@ -1,0 +1,24 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect DMTF DASH Device",
+        "description": "Enter the DASH out-of-band details for your machine. Note: the first handshake can take 15-30 seconds on some NICs (such as Marvell AQC107). If the connection test fails, check 'Save anyway' to store the entry and troubleshoot later.",
+        "data": {
+          "host": "Host / IP Address",
+          "port": "Port (default 664)",
+          "username": "Username",
+          "password": "Password",
+          "save_anyway": "Save anyway if connection test fails"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Unable to reach DASH endpoint (check IP, port, BIOS/DASH settings, and firewall).",
+      "invalid_auth": "Authentication failed (HTTP 401). Check your DASH username and password."
+    },
+    "abort": {
+      "already_configured": "This DASH host and port are already configured."
+    }
+  }
+}
