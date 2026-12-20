@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -11,7 +12,13 @@ from homeassistant import config_entries
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 from homeassistant.data_entry_flow import FlowResult
 
-from .const import CONF_SAVE_ANYWAY, DEFAULT_PORT, DEFAULT_TIMEOUT, DOMAIN
+from .const import (
+    CONF_SAVE_ANYWAY,
+    DEFAULT_PORT,
+    DEFAULT_TIMEOUT,
+    DOMAIN,
+    SETUP_TEST_TIMEOUT,
+)
 from .dash_client import DashClient
 
 _LOGGER = logging.getLogger(__name__)
@@ -25,7 +32,19 @@ class DashConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Handle the initial setup step."""
+        """Show prerequisites confirmation before asking for credentials."""
+        if user_input is not None:
+            return await self.async_step_credentials()
+
+        return self.async_show_form(
+            step_id="user",
+            data_schema=vol.Schema({}),
+        )
+
+    async def async_step_credentials(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Prompt for DASH host/credentials and verify connectivity."""
         errors: dict[str, str] = {}
         defaults: dict[str, Any] = {
             CONF_HOST: "",
@@ -55,7 +74,10 @@ class DashConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             )
 
             try:
-                result = await self.hass.async_add_executor_job(client.get_power_status)
+                result = await asyncio.wait_for(
+                    self.hass.async_add_executor_job(client.get_power_status),
+                    timeout=SETUP_TEST_TIMEOUT,
+                )
                 if result.get("ok"):
                     return self.async_create_entry(
                         title=f"DASH ({host})",
@@ -66,10 +88,12 @@ class DashConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             CONF_PASSWORD: password,
                         },
                     )
-                if result.get("status") == 401:
-                    errors["base"] = "invalid_auth"
-                else:
-                    errors["base"] = "cannot_connect"
+                errors["base"] = (
+                    "invalid_auth" if result.get("status") == 401 else "cannot_connect"
+                )
+            except TimeoutError:
+                _LOGGER.debug("DASH connection test timed out after %ss", SETUP_TEST_TIMEOUT)
+                errors["base"] = "timeout"
             except Exception as err:
                 _LOGGER.debug("DASH connection test failed: %s", err)
                 errors["base"] = "cannot_connect"
@@ -98,7 +122,7 @@ class DashConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
         return self.async_show_form(
-            step_id="user",
+            step_id="credentials",
             data_schema=schema,
             errors=errors,
         )

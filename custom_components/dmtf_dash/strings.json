@@ -2,20 +2,25 @@
   "config": {
     "step": {
       "user": {
+        "title": "Before You Continue (Prerequisites)",
+        "description": "Make sure you have already completed the following on the target computer:\n\n1. Updated the motherboard BIOS and NIC firmware.\n2. Enabled DMTF DASH / out-of-band management in BIOS.\n3. Created a DASH username and password using your vendor's provisioning tool.\n4. Confirmed port 664 (HTTPS/WS-Man) is reachable from Home Assistant.\n\nClick Submit to enter your connection details."
+      },
+      "credentials": {
         "title": "Connect DMTF DASH Device",
-        "description": "Enter the DASH out-of-band details for your machine. Note: the first handshake can take 15-30 seconds on some NICs (such as Marvell AQC107). If the connection test fails, check 'Save anyway' to store the entry and troubleshoot later.",
+        "description": "Enter your target machine's DASH details. Note: the first connection test usually takes 30-60 seconds (hard timeout at 120 seconds) on embedded NICs like the Marvell AQC107.",
         "data": {
           "host": "Host / IP Address",
           "port": "Port (default 664)",
           "username": "Username",
           "password": "Password",
-          "save_anyway": "Save anyway if connection test fails"
+          "save_anyway": "Save and continue without verifying (not recommended)"
         }
       }
     },
     "error": {
       "cannot_connect": "Unable to reach DASH endpoint (check IP, port, BIOS/DASH settings, and firewall).",
-      "invalid_auth": "Authentication failed (HTTP 401). Check your DASH username and password."
+      "invalid_auth": "Authentication failed (HTTP 401). Check your DASH username and password.",
+      "timeout": "Connection test timed out after 120 seconds. Check network reachability or try again."
     },
     "abort": {
       "already_configured": "This DASH host and port are already configured."
