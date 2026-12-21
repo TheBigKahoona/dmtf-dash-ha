@@ -9,6 +9,7 @@
         "title": "Connect DMTF DASH Device",
         "description": "Enter your target machine's DASH details. Note: the first connection test usually takes 30-60 seconds (hard timeout at 120 seconds) on embedded NICs like the Marvell AQC107.",
         "data": {
+          "name": "Device Name (optional, e.g. ThinkStation P620)",
           "host": "Host / IP Address",
           "port": "Port (default 664)",
           "username": "Username",
@@ -17,6 +18,9 @@
         }
       }
     },
+    "progress": {
+      "testing_connection": "Connecting to your DMTF DASH endpoint. The first handshake usually takes 30-60 seconds (hard timeout at 120 seconds)..."
+    },
     "error": {
       "cannot_connect": "Unable to reach DASH endpoint (check IP, port, BIOS/DASH settings, and firewall).",
       "invalid_auth": "Authentication failed (HTTP 401). Check your DASH username and password.",
@@ -24,6 +28,22 @@
     },
     "abort": {
       "already_configured": "This DASH host and port are already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Configure DMTF DASH",
+        "description": "Update connection details or polling interval. Saving will reload the integration automatically.",
+        "data": {
+          "name": "Device Name",
+          "host": "Host / IP Address",
+          "port": "Port",
+          "username": "Username",
+          "password": "Password",
+          "scan_interval": "Polling Interval (seconds, 15-3600)"
+        }
+      }
     }
   }
 }

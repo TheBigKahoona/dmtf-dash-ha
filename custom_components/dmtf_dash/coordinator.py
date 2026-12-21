@@ -7,11 +7,15 @@ import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .const import DEFAULT_SCAN_INTERVAL, DOMAIN
+from .const import (
+    CONF_SCAN_INTERVAL,
+    DEFAULT_MISSED_POLLS_TOLERANCE,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+)
 from .dash_client import DashClient
 
 _LOGGER = logging.getLogger(__name__)
@@ -26,15 +30,44 @@ class DashCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         entry: ConfigEntry,
         client: DashClient,
     ) -> None:
+        scan_interval = int(
+            entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        )
         super().__init__(
             hass,
             _LOGGER,
-            name=f"{DOMAIN}_{entry.data[CONF_HOST]}",
-            update_interval=timedelta(seconds=DEFAULT_SCAN_INTERVAL),
+            name=f"{DOMAIN}_{client.host}",
+            update_interval=timedelta(seconds=scan_interval),
         )
         self.entry = entry
         self.client = client
         self.last_action_status: str = "Idle"
+        self._consecutive_failures: int = 0
+        self._last_good_data: dict[str, Any] | None = None
+
+    def _handle_failure(self, error_msg: str, status: int | None = None) -> dict[str, Any]:
+        self._consecutive_failures += 1
+        if (
+            self._last_good_data is not None
+            and self._consecutive_failures <= DEFAULT_MISSED_POLLS_TOLERANCE
+        ):
+            _LOGGER.debug(
+                "DASH poll failed for %s (%s) — keeping last good state (%s/%s)",
+                self.client.host,
+                error_msg,
+                self._consecutive_failures,
+                DEFAULT_MISSED_POLLS_TOLERANCE,
+            )
+            return self._last_good_data
+
+        payload: dict[str, Any] = {
+            "ok": False,
+            "state": "Unavailable",
+            "error": error_msg,
+        }
+        if status is not None:
+            payload["status"] = status
+        return payload
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch live power state from the DASH NIC."""
@@ -42,21 +75,19 @@ class DashCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             result = await self.hass.async_add_executor_job(self.client.get_power_status)
         except Exception as err:
             _LOGGER.debug("DASH status query failed for %s: %s", self.client.host, err)
-            return {"ok": False, "state": "Unavailable", "error": str(err)}
+            return self._handle_failure(str(err))
 
         if not result.get("ok"):
+            status = result.get("status")
             _LOGGER.debug(
                 "DASH status returned HTTP %s for %s",
-                result.get("status"),
+                status,
                 self.client.host,
             )
-            return {
-                "ok": False,
-                "state": "Unavailable",
-                "status": result.get("status"),
-                "error": f"HTTP {result.get('status')}",
-            }
+            return self._handle_failure(f"HTTP {status}", status=status)
 
+        self._consecutive_failures = 0
+        self._last_good_data = result
         return result
 
     async def async_send_power_action(self, command: str) -> dict[str, Any]:

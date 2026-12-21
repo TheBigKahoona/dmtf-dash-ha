@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST, EntityCategory
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -68,14 +68,13 @@ class DashActionButton(CoordinatorEntity[DashCoordinator], ButtonEntity):
     ) -> None:
         super().__init__(coordinator)
         self._desc = desc
-        host = entry.data[CONF_HOST]
         self._attr_unique_id = f"{entry.entry_id}_{desc.key}"
         self._attr_name = desc.name
         self._attr_icon = desc.icon
         self._attr_entity_category = desc.entity_category
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
-            name=f"DASH ({host})",
+            name=entry.title,
             manufacturer="DMTF DASH",
             model="WS-Man Out-of-Band Controller",
         )

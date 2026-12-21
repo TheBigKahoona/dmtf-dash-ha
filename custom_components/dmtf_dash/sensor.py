@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -37,10 +36,9 @@ class _DashBaseSensor(CoordinatorEntity[DashCoordinator], SensorEntity):
     def __init__(self, coordinator: DashCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator)
         self._entry = entry
-        host = entry.data[CONF_HOST]
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
-            name=f"DASH ({host})",
+            name=entry.title,
             manufacturer="DMTF DASH",
             model="WS-Man Out-of-Band Controller",
         )
