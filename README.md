@@ -1,9 +1,9 @@
-# dmtf-dash-ha
+# DMTF DASH for Home Assistant
 
 Out-of-band power control and status monitoring for **DMTF DASH** devices over WS-Man/HTTPS (port 664) — built for **Home Assistant Marketplace** (formerly HACS) and standalone CLI use.
 
 ## Status
-- **Current Release:** `v0.3.0` — Home Assistant integration scaffold (`custom_components/dmtf_dash`) backed by a vendor-neutral `DashClient` engine (`status`, `on`, `off`, `hardoff`, `reset`, `cycle`).
+- **Current Release:** ![Latest Release](https://img.shields.io/github/v/release/TheBigKahoona/dmtf-dash-ha) — Home Assistant integration (`custom_components/dmtf_dash`) backed by a vendor-neutral `DashClient` engine (`status`, `on`, `off`, `hardoff`, `reset`, `cycle`).
 - **Verified Hardware:** Lenovo ThinkStation P620 (onboard Marvell AQC107 DASH NIC).
 - **Target Compatibility:** Any DMTF DASH-compliant endpoint (AMD PRO, Marvell AQC107/AQC113, Realtek RTL8111FP/RTL8168FP/RTL8125BP, Broadcom NetXtreme BCM5762, Qualcomm Snapdragon X).
 
@@ -19,17 +19,19 @@ Before using this integration, you must configure the target computer itself:
 2. Choose **Add from link** and paste: `https://github.com/TheBigKahoona/dmtf-dash-ha`
 3. Install **DMTF DASH**.
 4. Go to **Settings -> Devices & Services -> Add Integration -> DMTF DASH**.
-5. Enter your **Host/IP**, **Port** (prefilled `664`), **Username**, and **Password**.
-   - Setup runs a live `HTTP 200` connection test (first handshake can take 15-30 seconds on some NICs).
-   - If the test fails, you can fix the details and retry, or check **Save anyway** to troubleshoot later.
+5. Review the prerequisites screen and click **Submit**.
+6. Enter your **Host/IP**, **Port** (prefilled `664`), **Username**, and **Password**.
+   - Setup runs a live `HTTP 200` connection test (first handshake usually takes 30-60 seconds on some NICs; hard timeout at 120 seconds).
+   - If the test fails, you can fix the details and retry, or check **Save and continue without verifying (not recommended)** to troubleshoot later.
 
 ## Entities Created
 - **Sensors:** `Power State`, `Command Status`
-- **Buttons:** `Query Status`, `Power ON`, `Power Off (Soft)`, `Power Off (Hard)`, `Reset`, `Power Cycle`
+- **Buttons (Controls):** `Power On`, `Power Off (Soft)`, `Power Off (Hard)`, `Reset`, `Power Cycle`
+- **Buttons (Diagnostic):** `Query Status`
 
-## Hardware Quirks Handled
+## Protocol & Compatibility Features
 - OpenSSL 3 legacy TLS renegotiation (`OP_LEGACY_SERVER_CONNECT`) and `DEFAULT:@SECLEVEL=0`
-- Case-insensitive `WWW-Authenticate: Digest` parsing (handles non-standard Title Case `Realm`, `Nonce`, `Qop`)
+- Case-insensitive `WWW-Authenticate: Digest` parsing (supports non-standard Title Case `Realm`, `Nonce`, `Qop`)
 - Dynamic `SelectorSet` discovery from `CIM_AssociatedPowerManagementService` with P620 fallbacks
 - Digest nonce and `nc` counter caching
 
