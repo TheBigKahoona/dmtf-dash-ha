@@ -121,6 +121,42 @@ def _parse_selectors_from_pull(xml_text: str) -> tuple[dict[str, str], dict[str,
     return svc_selectors, cs_selectors
 
 
+def _parse_cim_instances(xml_text: str) -> list[dict[str, Any]]:
+    """Parse WS-Man Enumerate/Pull responses into one dict per CIM instance."""
+    instances: list[dict[str, Any]] = []
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return instances
+
+    for elem in root.iter():
+        if _local_name(elem.tag) != "Items":
+            continue
+        for item in list(elem):
+            props: dict[str, Any] = {}
+            namespace = item.tag.split("}", 1)[0].lstrip("{") if "}" in item.tag else None
+            if namespace:
+                props["_namespace"] = namespace
+            props["_class"] = _local_name(item.tag)
+
+            for child in list(item):
+                key = _local_name(child.tag)
+                selectors: dict[str, str] = {}
+                for sel in child.iter():
+                    if _local_name(sel.tag) == "Selector" and "Name" in sel.attrib and sel.text:
+                        selectors[sel.attrib["Name"]] = sel.text.strip()
+                if selectors:
+                    props[key] = selectors
+                elif child.text is not None:
+                    val = child.text.strip()
+                    if val:
+                        props[key] = val
+            if props:
+                instances.append(props)
+
+    return instances
+
+
 def _selectors_to_xml(selectors: dict[str, str]) -> str:
     """Serialize a SelectorSet dict with proper XML escaping."""
     return "".join(
@@ -244,6 +280,23 @@ class DashClient:
                 status, headers, data = self._post(body, auth=auth)
 
         return status, data
+
+    def enumerate_instances(self, uri: str, max_elements: int = 100) -> tuple[int, list[dict[str, Any]], str]:
+        """Enumerate CIM instances for a ResourceURI using OptimizeEnumeration.
+
+        Returns (http_status, instances, raw_xml).
+        """
+        inner = (
+            "<n:Enumerate>"
+            "<w:OptimizeEnumeration/>"
+            f"<w:MaxElements>{int(max_elements)}</w:MaxElements>"
+            "</n:Enumerate>"
+        )
+        status, xml_text = self.wsman_call(ENUMERATE_ACTION, inner, uri)
+        if status != 200:
+            return status, [], xml_text
+        return status, _parse_cim_instances(xml_text), xml_text
+
 
     def _pull_associated_power_service(self) -> tuple[int, str]:
         status, enum_xml = self.wsman_call(ENUMERATE_ACTION, "<n:Enumerate/>", ASSOC_URI)

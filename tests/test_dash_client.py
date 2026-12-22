@@ -93,5 +93,36 @@ class TestDashClient(unittest.TestCase):
                 self.assertEqual(result["return_value"], rv)
 
 
+class TestCimEnumeration(unittest.TestCase):
+    def test_parse_multiple_instances_preserves_boundaries(self) -> None:
+        xml = """
+        <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
+                    xmlns:n="http://schemas.xmlsoap.org/ws/2004/09/enumeration"
+                    xmlns:w="http://schemas.dmtf.org/wbem/wsman/1/wsman.xsd"
+                    xmlns:c="http://schemas.dmtf.org/wbem/wscim/1/cim-schema/2/CIM_SoftwareIdentity">
+          <s:Body>
+            <n:EnumerateResponse>
+              <n:Items>
+                <c:CIM_SoftwareIdentity>
+                  <c:ElementName>NIC Firmware</c:ElementName>
+                  <c:VersionString>4.2.46</c:VersionString>
+                </c:CIM_SoftwareIdentity>
+                <c:CIM_SoftwareIdentity>
+                  <c:ElementName>EC Release</c:ElementName>
+                  <c:VersionString>1.17.0</c:VersionString>
+                </c:CIM_SoftwareIdentity>
+              </n:Items>
+            </n:EnumerateResponse>
+          </s:Body>
+        </s:Envelope>
+        """
+        items = dc._parse_cim_instances(xml)
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0]["ElementName"], "NIC Firmware")
+        self.assertEqual(items[0]["VersionString"], "4.2.46")
+        self.assertEqual(items[1]["ElementName"], "EC Release")
+        self.assertEqual(items[1]["VersionString"], "1.17.0")
+
+
 if __name__ == "__main__":
     unittest.main()
