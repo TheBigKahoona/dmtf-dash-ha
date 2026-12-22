@@ -1,8 +1,9 @@
-﻿"""Vendor-neutral DMTF DASH (WS-Man over HTTPS) client.
+"""Vendor-neutral DMTF DASH (WS-Man over HTTPS) client.
 
 Designed for direct import by Home Assistant (dmtf-dash-ha) and standalone CLI use.
 Handles common embedded NIC quirks:
-  - OpenSSL 3 legacy TLS renegotiation (OP_LEGACY_SERVER_CONNECT) & SECLEVEL=0
+  - OpenSSL 3 legacy TLS renegotiation (OP_LEGACY_SERVER_CONNECT), SECLEVEL=0,
+    and OP_IGNORE_UNEXPECTED_EOF
   - Case-insensitive HTTP Digest auth header parsing (e.g., Marvell AQC107 Title Case)
   - Dynamic SelectorSet discovery from CIM_AssociatedPowerManagementService
 """
@@ -10,16 +11,19 @@ Handles common embedded NIC quirks:
 from __future__ import annotations
 
 import argparse
+import getpass
 import hashlib
 import http.client
 import os
 import re
 import ssl
 import sys
+import threading
 import uuid
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from typing import Any
+from xml.sax.saxutils import escape, quoteattr
 
 ASSOC_URI = "http://schemas.dmtf.org/wbem/wscim/1/cim-schema/2/CIM_AssociatedPowerManagementService"
 PWR_URI = "http://schemas.dmtf.org/wbem/wscim/1/cim-schema/2/CIM_PowerManagementService"
@@ -38,13 +42,14 @@ POWER_STATES: dict[str, str] = {
     "7": "Hibernate",
     "8": "Off (Soft)",
     "10": "Reset",
-    "12": "Off (Soft)",
+    "12": "Off (Soft Graceful)",
 }
 
 POWER_ACTIONS: dict[str, str] = {
     "on": "2",
-    "off": "12",
-    "hardoff": "8",
+    "off": "12",        # Off (Soft Graceful)
+    "softoff": "8",     # Off (Soft)
+    "hardoff": "6",     # Off (Hard)
     "reset": "10",
     "cycle": "5",
 }
@@ -62,9 +67,9 @@ def _build_legacy_ssl_context() -> ssl.SSLContext:
     try:
         ctx.set_ciphers("DEFAULT:@SECLEVEL=0")
     except ssl.SSLError:
-        # Fallback if OpenSSL build rejects @SECLEVEL=0
         ctx.set_ciphers("DEFAULT")
     ctx.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0x4)
+    ctx.options |= getattr(ssl, "OP_IGNORE_UNEXPECTED_EOF", 0)
     return ctx
 
 
@@ -73,11 +78,23 @@ def _local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1] if "}" in tag else tag
 
 
-def _parse_selectors_from_pull(xml_text: str) -> tuple[dict[str, str], dict[str, str]]:
-    """Extract Service and ManagedElement SelectorSets from a PullResponse.
+def _find_text(xml_text: str, local_name: str) -> str | None:
+    """Return stripped text of the first XML element matching local_name."""
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return None
 
-    Returns (service_selectors, managed_element_selectors).
-    """
+    for elem in root.iter():
+        if _local_name(elem.tag) == local_name and elem.text is not None:
+            text = elem.text.strip()
+            if text:
+                return text
+    return None
+
+
+def _parse_selectors_from_pull(xml_text: str) -> tuple[dict[str, str], dict[str, str]]:
+    """Extract Service and ManagedElement SelectorSets from a PullResponse."""
     svc_selectors: dict[str, str] = {}
     cs_selectors: dict[str, str] = {}
 
@@ -105,15 +122,16 @@ def _parse_selectors_from_pull(xml_text: str) -> tuple[dict[str, str], dict[str,
 
 
 def _selectors_to_xml(selectors: dict[str, str]) -> str:
+    """Serialize a SelectorSet dict with proper XML escaping."""
     return "".join(
-        f'<w:Selector Name="{key}">{val}</w:Selector>'
+        f"<w:Selector Name={quoteattr(key)}>{escape(val)}</w:Selector>"
         for key, val in selectors.items()
     )
 
 
 @dataclass
 class DashClient:
-    """DMTF DASH WS-Man client."""
+    """Thread-safe DMTF DASH WS-Man client."""
 
     host: str
     username: str
@@ -122,6 +140,7 @@ class DashClient:
     timeout: float = 15.0
     path: str = "/wsman"
     _ssl_ctx: ssl.SSLContext = field(default_factory=_build_legacy_ssl_context, init=False, repr=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _realm: str | None = field(default=None, init=False, repr=False)
     _nonce: str | None = field(default=None, init=False, repr=False)
     _qop: str | None = field(default=None, init=False, repr=False)
@@ -198,55 +217,57 @@ class DashClient:
 
     def wsman_call(self, action: str, inner_body: str, uri: str, selectors: str = "") -> tuple[int, str]:
         sel_xml = f"<w:SelectorSet>{selectors}</w:SelectorSet>" if selectors else ""
+        to_url = escape(f"https://{self.host}:{self.port}{self.path}")
         body = (
             '<?xml version="1.0" encoding="UTF-8"?>'
             '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" '
             'xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing" '
             'xmlns:w="http://schemas.dmtf.org/wbem/wsman/1/wsman.xsd" '
             'xmlns:n="http://schemas.xmlsoap.org/ws/2004/09/enumeration">'
-            f'<s:Header><a:To>https://{self.host}:{self.port}{self.path}</a:To>'
-            f'<w:ResourceURI>{uri}</w:ResourceURI>{sel_xml}'
-            f'<a:Action>{action}</a:Action>'
-            f'<a:MessageID>uuid:{uuid.uuid4()}</a:MessageID>'
-            '<a:ReplyTo><a:Address>http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous</a:Address></a:ReplyTo>'
-            f'</s:Header><s:Body>{inner_body}</s:Body></s:Envelope>'
+            f"<s:Header><a:To>{to_url}</a:To>"
+            f"<w:ResourceURI>{escape(uri)}</w:ResourceURI>{sel_xml}"
+            f"<a:Action>{escape(action)}</a:Action>"
+            f"<a:MessageID>uuid:{uuid.uuid4()}</a:MessageID>"
+            "<a:ReplyTo><a:Address>http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous</a:Address></a:ReplyTo>"
+            f"</s:Header><s:Body>{inner_body}</s:Body></s:Envelope>"
         ).encode("utf-8")
 
-        # Try cached Digest nonce first if we have one.
-        auth = self._build_digest_header()
-        status, headers, data = self._post(body, auth=auth)
-
-        # On 401 (first call or expired nonce), parse challenge and retry once.
-        if status == 401:
-            if not self._parse_www_authenticate(headers):
-                return status, data
+        with self._lock:
             auth = self._build_digest_header()
             status, headers, data = self._post(body, auth=auth)
+
+            # On 401 (first call or expired nonce), parse challenge and retry once.
+            if status == 401:
+                if not self._parse_www_authenticate(headers):
+                    return status, data
+                auth = self._build_digest_header()
+                status, headers, data = self._post(body, auth=auth)
 
         return status, data
 
     def _pull_associated_power_service(self) -> tuple[int, str]:
         status, enum_xml = self.wsman_call(ENUMERATE_ACTION, "<n:Enumerate/>", ASSOC_URI)
-        ctx_m = re.search(r"<[^>]*EnumerationContext[^>]*>([^<]+)</", enum_xml)
-        if not ctx_m:
+        ctx = _find_text(enum_xml, "EnumerationContext")
+        if not ctx:
             return status, enum_xml
 
-        pull_body = f"<n:Pull><n:EnumerationContext>{ctx_m.group(1)}</n:EnumerationContext></n:Pull>"
+        pull_body = f"<n:Pull><n:EnumerationContext>{escape(ctx)}</n:EnumerationContext></n:Pull>"
         status, pull_xml = self.wsman_call(PULL_ACTION, pull_body, ASSOC_URI)
 
         svc_sel, cs_sel = _parse_selectors_from_pull(pull_xml)
-        if svc_sel:
-            self._svc_selectors = svc_sel
-        if cs_sel:
-            self._cs_selectors = cs_sel
+        with self._lock:
+            if svc_sel:
+                self._svc_selectors = svc_sel
+            if cs_sel:
+                self._cs_selectors = cs_sel
 
         return status, pull_xml
 
     def get_power_status(self) -> dict[str, Any]:
         """Query the target's live power state."""
         status, pull_xml = self._pull_associated_power_service()
-        ps_m = re.search(r"<[^>]*PowerState[^>]*>([^<]+)</", pull_xml)
-        if status != 200 or not ps_m:
+        code = _find_text(pull_xml, "PowerState")
+        if status != 200 or not code:
             return {
                 "ok": False,
                 "status": status,
@@ -255,58 +276,65 @@ class DashClient:
                 "raw": pull_xml,
             }
 
-        code = ps_m.group(1).strip()
+        with self._lock:
+            svc = dict(self._svc_selectors) if self._svc_selectors else None
+            cs = dict(self._cs_selectors) if self._cs_selectors else None
+
         return {
             "ok": True,
             "status": status,
             "code": code,
             "state": POWER_STATES.get(code, f"Unknown ({code})"),
             "selectors": {
-                "service": self._svc_selectors,
-                "system": self._cs_selectors,
+                "service": svc,
+                "system": cs,
             },
         }
 
     def send_power_action(self, command: str) -> dict[str, Any]:
-        """Send a DASH power control command (on, off, hardoff, reset, cycle)."""
+        """Send a DASH power control command (on, off, softoff, hardoff, reset, cycle)."""
         cmd = command.lower()
         if cmd not in POWER_ACTIONS:
             raise ValueError(f"Unsupported command '{command}'. Choose from: {', '.join(POWER_ACTIONS)}")
 
-        # Dynamically discover selectors if not already cached.
-        if not self._svc_selectors or not self._cs_selectors:
+        with self._lock:
+            has_selectors = bool(self._svc_selectors and self._cs_selectors)
+        if not has_selectors:
             self._pull_associated_power_service()
 
-        svc_selectors = self._svc_selectors or {
-            "Name": "power0",
-            "SystemCreationClassName": "CIM_ComputerSystem",
-            "SystemName": "system0",
-            "CreationClassName": "CIM_PowerManagementService",
-        }
-        cs_selectors = self._cs_selectors or {
-            "Name": "system0",
-            "CreationClassName": "CIM_ComputerSystem",
-        }
+        with self._lock:
+            svc_selectors = dict(self._svc_selectors) if self._svc_selectors else {
+                "Name": "power0",
+                "SystemCreationClassName": "CIM_ComputerSystem",
+                "SystemName": "system0",
+                "CreationClassName": "CIM_PowerManagementService",
+            }
+            cs_selectors = dict(self._cs_selectors) if self._cs_selectors else {
+                "Name": "system0",
+                "CreationClassName": "CIM_ComputerSystem",
+            }
 
         code = POWER_ACTIONS[cmd]
         body = (
             f'<p:RequestPowerStateChange_INPUT xmlns:p="{PWR_URI}">'
-            f'<p:PowerState>{code}</p:PowerState>'
-            '<p:ManagedElement>'
-            '<a:Address>http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous</a:Address>'
-            f'<a:ReferenceParameters><w:ResourceURI>{CS_URI}</w:ResourceURI>'
-            f'<w:SelectorSet>{_selectors_to_xml(cs_selectors)}</w:SelectorSet>'
-            '</a:ReferenceParameters></p:ManagedElement></p:RequestPowerStateChange_INPUT>'
+            f"<p:PowerState>{escape(code)}</p:PowerState>"
+            "<p:ManagedElement>"
+            "<a:Address>http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous</a:Address>"
+            f"<a:ReferenceParameters><w:ResourceURI>{CS_URI}</w:ResourceURI>"
+            f"<w:SelectorSet>{_selectors_to_xml(cs_selectors)}</w:SelectorSet>"
+            "</a:ReferenceParameters></p:ManagedElement></p:RequestPowerStateChange_INPUT>"
         )
 
         status, resp_xml = self.wsman_call(
             POWER_CHANGE_ACTION, body, PWR_URI, _selectors_to_xml(svc_selectors)
         )
-        rv_m = re.search(r"<[^>]*ReturnValue[^>]*>([^<]+)</", resp_xml)
-        return_value = rv_m.group(1).strip() if rv_m else None
+        return_value = _find_text(resp_xml, "ReturnValue")
+        accepted_async = status == 200 and return_value == "4096"
+        ok = status == 200 and return_value in ("0", "4096")
 
         return {
-            "ok": status == 200 and return_value == "0",
+            "ok": ok,
+            "async_job": accepted_async,
             "status": status,
             "command": cmd,
             "return_value": return_value,
@@ -322,7 +350,7 @@ def _main() -> int:
     parser.add_argument(
         "--password",
         default=os.environ.get("DASH_PASSWORD"),
-        help="DASH password (or set DASH_PASSWORD env var)",
+        help="DASH password (omit to prompt securely, or set DASH_PASSWORD env var)",
     )
     parser.add_argument("--timeout", type=float, default=15.0, help="Request timeout in seconds")
     parser.add_argument(
@@ -334,14 +362,13 @@ def _main() -> int:
     )
     args = parser.parse_args()
 
-    if not args.password:
-        parser.error("Provide --password or set the DASH_PASSWORD environment variable.")
+    password = args.password or getpass.getpass("DASH Password: ")
 
     client = DashClient(
         host=args.host,
         port=args.port,
         username=args.user,
-        password=args.password,
+        password=password,
         timeout=args.timeout,
     )
 
@@ -354,7 +381,8 @@ def _main() -> int:
         return 1
 
     result = client.send_power_action(args.command)
-    print(f"Command '{args.command}' sent -> HTTP {result['status']} | ReturnValue: {result['return_value'] or 'none'}")
+    suffix = " (job accepted asynchronously)" if result.get("async_job") else ""
+    print(f"Command '{args.command}' sent -> HTTP {result['status']} | ReturnValue: {result['return_value'] or 'none'}{suffix}")
     if not result["ok"]:
         print(result["raw"])
         return 1

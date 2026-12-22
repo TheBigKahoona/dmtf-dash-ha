@@ -1,12 +1,14 @@
 {
   "domain": "dmtf_dash",
   "name": "DMTF DASH",
-  "codeowners": ["@TheBigKahoona"],
+  "codeowners": [
+    "@TheBigKahoona"
+  ],
   "config_flow": true,
   "documentation": "https://github.com/TheBigKahoona/dmtf-dash-ha",
   "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/TheBigKahoona/dmtf-dash-ha/issues",
   "requirements": [],
-  "version": "0.4.0"
+  "version": "0.5.0"
 }

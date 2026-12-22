@@ -36,8 +36,24 @@ BUTTONS: tuple[DashButtonDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     DashButtonDescription(key="on", name="Power On", icon="mdi:power", command="on"),
-    DashButtonDescription(key="off", name="Power Off (Soft)", icon="mdi:power-standby", command="off"),
-    DashButtonDescription(key="hardoff", name="Power Off (Hard)", icon="mdi:power-plug-off", command="hardoff"),
+    DashButtonDescription(
+        key="off",
+        name="Power Off (Soft Graceful)",
+        icon="mdi:power-standby",
+        command="off",
+    ),
+    DashButtonDescription(
+        key="softoff",
+        name="Power Off (Soft)",
+        icon="mdi:power-sleep",
+        command="softoff",
+    ),
+    DashButtonDescription(
+        key="hardoff",
+        name="Power Off (Hard)",
+        icon="mdi:power-plug-off",
+        command="hardoff",
+    ),
     DashButtonDescription(key="reset", name="Reset", icon="mdi:restart", command="reset"),
     DashButtonDescription(key="cycle", name="Power Cycle", icon="mdi:restart-alert", command="cycle"),
 )
@@ -85,8 +101,11 @@ class DashActionButton(CoordinatorEntity[DashCoordinator], ButtonEntity):
             self.coordinator.last_action_status = "Querying status..."
             self.coordinator.async_update_listeners()
             await self.coordinator.async_request_refresh()
-            state = (self.coordinator.data or {}).get("state", "Unknown")
-            self.coordinator.last_action_status = f"Updated: {state}"
+            if self.coordinator.last_update_success:
+                state = (self.coordinator.data or {}).get("state", "Unknown")
+                self.coordinator.last_action_status = f"Updated: {state}"
+            else:
+                self.coordinator.last_action_status = "Update failed (unreachable)"
             self.coordinator.async_update_listeners()
             return
 

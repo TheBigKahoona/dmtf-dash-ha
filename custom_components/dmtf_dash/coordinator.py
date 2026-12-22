@@ -8,7 +8,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
     CONF_SCAN_INTERVAL,
@@ -60,14 +60,8 @@ class DashCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             return self._last_good_data
 
-        payload: dict[str, Any] = {
-            "ok": False,
-            "state": "Unavailable",
-            "error": error_msg,
-        }
-        if status is not None:
-            payload["status"] = status
-        return payload
+        suffix = f" (HTTP {status})" if status is not None and f"HTTP {status}" not in error_msg else ""
+        raise UpdateFailed(f"DASH unreachable at {self.client.host}: {error_msg}{suffix}")
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch live power state from the DASH NIC."""
@@ -104,7 +98,11 @@ class DashCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.async_update_listeners()
             return {"ok": False, "error": str(err)}
 
-        if result.get("ok"):
+        if result.get("async_job"):
+            self.last_action_status = (
+                f"Accepted ({command} -> async job, HTTP {result.get('status')}, rv=4096)"
+            )
+        elif result.get("ok"):
             self.last_action_status = f"OK ({command} -> HTTP {result.get('status')})"
         else:
             self.last_action_status = (
